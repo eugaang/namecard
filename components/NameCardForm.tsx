@@ -5,6 +5,7 @@ import { NameCard } from '@/types/namecard';
 import { compressImage, getBase64Size, formatBytes } from '@/utils/imageCompression';
 import { extractBusinessCardInfo } from '@/utils/ocr';
 import { findSimilarCard } from '@/utils/imageHash';
+import ImageCropper from './ImageCropper';
 
 interface NameCardFormProps {
   card: NameCard | null;
@@ -24,6 +25,7 @@ export default function NameCardForm({ card, existingCards, onSave, onClose }: N
   const [isExtractingOcr, setIsExtractingOcr] = useState(false);
   const [suggestedCompany, setSuggestedCompany] = useState<string | null>(null);
   const [duplicateCard, setDuplicateCard] = useState<NameCard | null>(null);
+  const [cropperImage, setCropperImage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
@@ -41,75 +43,98 @@ export default function NameCardForm({ card, existingCards, onSave, onClose }: N
   const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      setIsCompressing(true);
-      
+      // 파일을 base64로 읽어서 크로퍼 열기
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = reader.result as string;
+        setCropperImage(result);
+      };
+      reader.readAsDataURL(file);
+
+      // input 초기화 (같은 파일 다시 선택 가능하도록)
+      e.target.value = '';
+    }
+  };
+
+  const handleCropComplete = async (croppedImage: string) => {
+    setCropperImage(null);
+    setIsCompressing(true);
+
+    try {
+      // 크롭된 이미지를 Blob으로 변환 후 압축
+      const response = await fetch(croppedImage);
+      const blob = await response.blob();
+      const file = new File([blob], 'cropped.jpg', { type: 'image/jpeg' });
+
+      // 이미지 압축 (최대 800px, 품질 0.8)
+      const compressedImage = await compressImage(file, 800, 0.8);
+      const size = getBase64Size(compressedImage);
+
+      console.log(`이미지 압축 완료: ${formatBytes(size)}`);
+
+      // 압축 후에도 너무 크면 경고 (1MB 이상)
+      if (size > 1024 * 1024) {
+        const confirmUse = confirm(
+          `압축된 이미지 크기가 ${formatBytes(size)}로 다소 큽니다.\n` +
+          '저장 공간 문제가 발생할 수 있습니다.\n' +
+          '그래도 사용하시겠습니까?'
+        );
+
+        if (!confirmUse) {
+          setIsCompressing(false);
+          return;
+        }
+      }
+
+      setImageUrl(compressedImage);
+      setImagePreview(compressedImage);
+
+      // 정보 추출 시작
+      setIsExtractingOcr(true);
+      setSuggestedCompany(null);
+      setDuplicateCard(null);
+
       try {
-        // 이미지 압축 (최대 800px, 품질 0.8)
-        const compressedImage = await compressImage(file, 800, 0.8);
-        const size = getBase64Size(compressedImage);
-        
-        console.log(`이미지 압축 완료: ${formatBytes(size)}`);
-        
-        // 압축 후에도 너무 크면 경고 (1MB 이상)
-        if (size > 1024 * 1024) {
-          const confirmUse = confirm(
-            `압축된 이미지 크기가 ${formatBytes(size)}로 다소 큽니다.\n` +
-            '저장 공간 문제가 발생할 수 있습니다.\n' +
-            '그래도 사용하시겠습니까?'
-          );
-          
-          if (!confirmUse) {
-            setIsCompressing(false);
-            return;
+        // 1. OCR로 전화번호, 이메일 추출
+        const extractedInfo = await extractBusinessCardInfo(compressedImage);
+        console.log('OCR 추출 정보:', extractedInfo);
+
+        if (extractedInfo.phone && !phone) {
+          setPhone(extractedInfo.phone);
+          // 중복 명함 체크
+          const duplicate = findDuplicateByPhone(extractedInfo.phone);
+          if (duplicate) {
+            setDuplicateCard(duplicate);
           }
         }
-        
-        setImageUrl(compressedImage);
-        setImagePreview(compressedImage);
+        if (extractedInfo.email && !email) {
+          setEmail(extractedInfo.email);
+        }
 
-        // 정보 추출 시작
-        setIsExtractingOcr(true);
-        setSuggestedCompany(null);
-        setDuplicateCard(null);
-
-        try {
-          // 1. OCR로 전화번호, 이메일 추출
-          const extractedInfo = await extractBusinessCardInfo(compressedImage);
-          console.log('OCR 추출 정보:', extractedInfo);
-
-          if (extractedInfo.phone && !phone) {
-            setPhone(extractedInfo.phone);
-            // 중복 명함 체크
-            const duplicate = findDuplicateByPhone(extractedInfo.phone);
-            if (duplicate) {
-              setDuplicateCard(duplicate);
-            }
+        // 2. 이미지 유사도 기반 회사명 추천
+        const cardsToCompare = existingCards.filter((c) => c.id !== card?.id && c.imageUrl);
+        if (cardsToCompare.length > 0 && !company) {
+          const similarCard = await findSimilarCard(compressedImage, cardsToCompare, 0.7);
+          if (similarCard) {
+            console.log(`유사한 명함 발견: ${similarCard.company} (${(similarCard.similarity * 100).toFixed(1)}%)`);
+            setSuggestedCompany(similarCard.company);
           }
-          if (extractedInfo.email && !email) {
-            setEmail(extractedInfo.email);
-          }
-
-          // 2. 이미지 유사도 기반 회사명 추천
-          const cardsToCompare = existingCards.filter((c) => c.id !== card?.id && c.imageUrl);
-          if (cardsToCompare.length > 0 && !company) {
-            const similarCard = await findSimilarCard(compressedImage, cardsToCompare, 0.7);
-            if (similarCard) {
-              console.log(`유사한 명함 발견: ${similarCard.company} (${(similarCard.similarity * 100).toFixed(1)}%)`);
-              setSuggestedCompany(similarCard.company);
-            }
-          }
-        } catch (error) {
-          console.error('정보 추출 실패:', error);
-        } finally {
-          setIsExtractingOcr(false);
         }
       } catch (error) {
-        console.error('이미지 압축 실패:', error);
-        alert('이미지 처리에 실패했습니다.\n다른 이미지를 선택해주세요.');
+        console.error('정보 추출 실패:', error);
       } finally {
-        setIsCompressing(false);
+        setIsExtractingOcr(false);
       }
+    } catch (error) {
+      console.error('이미지 처리 실패:', error);
+      alert('이미지 처리에 실패했습니다.\n다른 이미지를 선택해주세요.');
+    } finally {
+      setIsCompressing(false);
     }
+  };
+
+  const handleCropCancel = () => {
+    setCropperImage(null);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -363,6 +388,15 @@ export default function NameCardForm({ card, existingCards, onSave, onClose }: N
           </div>
         </form>
       </div>
+
+      {/* Image Cropper Modal */}
+      {cropperImage && (
+        <ImageCropper
+          imageSrc={cropperImage}
+          onCropComplete={handleCropComplete}
+          onCancel={handleCropCancel}
+        />
+      )}
     </div>
   );
 }
