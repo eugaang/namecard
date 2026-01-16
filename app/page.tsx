@@ -7,7 +7,7 @@ import SearchBar from '@/components/SearchBar';
 import SortControls from '@/components/SortControls';
 import NameCardForm from '@/components/NameCardForm';
 import StorageInfo from '@/components/StorageInfo';
-import { getNameCards, saveNameCards } from '@/utils/storage';
+import { getNameCards, addNameCard, updateNameCard, deleteNameCard } from '@/utils/storage';
 
 export default function Home() {
   const [nameCards, setNameCards] = useState<NameCard[]>([]);
@@ -16,11 +16,17 @@ export default function Home() {
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<NameCard | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-  // Load name cards from localStorage on mount
+  // Load name cards from Supabase on mount
   useEffect(() => {
-    const cards = getNameCards();
-    setNameCards(cards);
+    const loadCards = async () => {
+      setIsLoading(true);
+      const cards = await getNameCards();
+      setNameCards(cards);
+      setIsLoading(false);
+    };
+    loadCards();
   }, []);
 
   // Filter and sort name cards
@@ -52,38 +58,25 @@ export default function Home() {
     return filtered;
   }, [nameCards, searchQuery, sortField, sortOrder]);
 
-  const handleSave = (card: Omit<NameCard, 'id' | 'createdAt' | 'updatedAt'>) => {
-    let updatedCards: NameCard[];
-
+  const handleSave = async (card: Omit<NameCard, 'id' | 'createdAt' | 'updatedAt'>) => {
     if (editingCard) {
       // Update existing card
-      updatedCards = nameCards.map((c) =>
-        c.id === editingCard.id
-          ? { ...card, id: c.id, createdAt: c.createdAt, updatedAt: Date.now() }
-          : c
-      );
+      const updated = await updateNameCard(editingCard.id, card);
+      if (updated) {
+        setNameCards((prev) =>
+          prev.map((c) => (c.id === editingCard.id ? updated : c))
+        );
+        setIsFormOpen(false);
+        setEditingCard(null);
+      }
     } else {
       // Create new card
-      const newCard: NameCard = {
-        ...card,
-        id: Date.now().toString(),
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      updatedCards = [...nameCards, newCard];
-    }
-
-    // 저장 시도
-    const saveSuccess = saveNameCards(updatedCards);
-    
-    if (saveSuccess) {
-      // 저장 성공 시에만 상태 업데이트
-      setNameCards(updatedCards);
-      setIsFormOpen(false);
-      setEditingCard(null);
-    } else {
-      // 저장 실패 시 폼은 열린 채로 유지
-      console.error('명함 저장에 실패했습니다.');
+      const newCard = await addNameCard(card);
+      if (newCard) {
+        setNameCards((prev) => [newCard, ...prev]);
+        setIsFormOpen(false);
+        setEditingCard(null);
+      }
     }
   };
 
@@ -92,13 +85,11 @@ export default function Home() {
     setIsFormOpen(true);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (confirm('이 명함을 삭제하시겠습니까?')) {
-      const updatedCards = nameCards.filter((card) => card.id !== id);
-      const saveSuccess = saveNameCards(updatedCards);
-      
-      if (saveSuccess) {
-        setNameCards(updatedCards);
+      const success = await deleteNameCard(id);
+      if (success) {
+        setNameCards((prev) => prev.filter((card) => card.id !== id));
       }
     }
   };
@@ -149,15 +140,25 @@ export default function Home() {
           />
         </div>
 
+        {/* Loading State */}
+        {isLoading && (
+          <div className="text-center py-12">
+            <div className="text-4xl mb-4 animate-pulse">📇</div>
+            <p className="text-gray-500">명함을 불러오는 중...</p>
+          </div>
+        )}
+
         {/* Name Card List */}
-        <NameCardList
-          nameCards={filteredAndSortedCards}
-          onEdit={handleEdit}
-          onDelete={handleDelete}
-        />
+        {!isLoading && (
+          <NameCardList
+            nameCards={filteredAndSortedCards}
+            onEdit={handleEdit}
+            onDelete={handleDelete}
+          />
+        )}
 
         {/* Empty State */}
-        {filteredAndSortedCards.length === 0 && (
+        {!isLoading && filteredAndSortedCards.length === 0 && (
           <div className="text-center py-12">
             <div className="text-6xl mb-4">📭</div>
             <p className="text-gray-500 text-lg">
@@ -181,4 +182,3 @@ export default function Home() {
     </main>
   );
 }
-
