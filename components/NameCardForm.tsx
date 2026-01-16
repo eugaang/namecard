@@ -25,6 +25,7 @@ export default function NameCardForm({ card, existingCards, onSave, onClose }: N
   const [suggestedCompany, setSuggestedCompany] = useState<string | null>(null);
   const [duplicateCard, setDuplicateCard] = useState<NameCard | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   // 전화번호로 중복 명함 찾기
   const findDuplicateByPhone = (phoneNumber: string): NameCard | null => {
@@ -177,18 +178,32 @@ export default function NameCardForm({ card, existingCards, onSave, onClose }: N
             <div className="flex gap-2">
               <button
                 type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                disabled={isCompressing || isExtractingOcr}
+                className="flex-1 bg-primary-600 hover:bg-primary-700 text-white px-4 py-2 rounded-lg font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+                촬영
+              </button>
+              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={isCompressing}
+                disabled={isCompressing || isExtractingOcr}
                 className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {isCompressing ? '이미지 처리 중...' : '이미지 선택'}
+                갤러리
               </button>
-              {imagePreview && !isCompressing && (
+              {imagePreview && !isCompressing && !isExtractingOcr && (
                 <button
                   type="button"
                   onClick={() => {
                     setImageUrl('');
                     setImagePreview('');
+                    setDuplicateCard(null);
+                    setSuggestedCompany(null);
                   }}
                   className="bg-red-100 hover:bg-red-200 text-red-700 px-4 py-2 rounded-lg font-medium transition-colors"
                 >
@@ -210,10 +225,20 @@ export default function NameCardForm({ card, existingCards, onSave, onClose }: N
               * 전화번호/이메일 자동 추출, 유사 명함 기반 회사 추천
             </p>
             
+            {/* 갤러리에서 선택 */}
             <input
               ref={fileInputRef}
               type="file"
               accept="image/*"
+              onChange={handleImageChange}
+              className="hidden"
+            />
+            {/* 카메라로 촬영 (모바일) */}
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
               onChange={handleImageChange}
               className="hidden"
             />
